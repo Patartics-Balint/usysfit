@@ -1,17 +1,20 @@
 function [coeffs, eval_fit, base] = lsfitmx(A, rho, base)
-	[nr, nc, nrho, nb, base] = parse_input(A, rho, base);		
+	if nargin < 3
+		base = 0; % default: polynomial basis of degree 0
+	end
+	[nr, nc, nrho, nb, base] = parse_input(A, rho, base);
 	X = [];
 	for krho = 1 : nrho
 		X_row = [];
 		for kb = 1 : nb
-			X_row = [X_row, base{kb}(rho(:, krho)) * eye(nr)];
+			X_row = [X_row, base{kb}(rho(:, krho)) * eye(nr)]; %#ok<AGROW>
 		end
-		X = [X; X_row];
+		X = [X; X_row]; %#ok<AGROW>
 	end
 
-	XX = (X' * X) \ X';
 	AA = reshape(permute(A, [2, 1, 3]), [nc, nr * nrho])';
-	Y = XX * AA;
+	Y = X \ AA; % QR least squares; the normal equations (X'*X)\X' square
+	% the condition number and degrade for near-dependent basis functions
 	coeffs  = permute(reshape(Y', [nc, nr, nb]), [2, 1, 3]);
 	eval_fit = @eval_fit_;
 end
@@ -21,12 +24,10 @@ function [nr, nc, nrho, nb, base] = parse_input(A, rho, base)
 	nc = size(A, 2);
 	nrho = size(rho, 2);
 	if nrho ~= size(A, 3)
-		error('The number of matrix and parameter samples must be the same.');
+		error('usysfit:sampleCountMismatch', ...
+			'The number of matrix and parameter samples must be the same.');
 	end
-	if nargin < 2
-		base = 0;
-	end
-	if isa(base, 'double') && base >= 0 && floor(base) == base
+	if isa(base, 'double') && isscalar(base) && base >= 0 && floor(base) == base
 		d = base;
 		base = {};
 		for kk = 0 : d
