@@ -66,7 +66,7 @@ function test_reduce_equivalence()
 	% The reduced representation must agree with the unreduced one, and
 	% must not use more parameter occurrences.
 	sys = load_example_small();
-	[usys_r, ~] = usysfit(sys, base5(), usysfitOptions('Display', false));
+	[usys_r, info_r] = usysfit(sys, base5(), usysfitOptions('Display', false));
 	[usys_u, ~] = usysfit(sys, base5(), ...
 		usysfitOptions('Display', false, 'ReduceUnc', false));
 	rng(0);
@@ -81,11 +81,19 @@ function test_reduce_equivalence()
 		assert(norm(Ar - Au, 'fro') < 1e-6 * max([1, norm(Au, 'fro')]), ...
 			'reduced/unreduced A mismatch %.3g at sample %d', norm(Ar - Au, 'fro'), tt);
 	end
-	[~, ~, blk_r] = lftdata(usys_r);
-	[~, ~, blk_u] = lftdata(usys_u);
-	assert(sum([blk_r.Occurrences]) <= sum([blk_u.Occurrences]), ...
-		'reduction increased occurrences (%d > %d)', ...
-		sum([blk_r.Occurrences]), sum([blk_u.Occurrences]));
+	% reduction quality is a per-matrix contract: the reduction operates
+	% on the A/B/C/D umats individually (the assembled uss additionally
+	% simplifies the unreduced fit during ss(), so comparing assembled
+	% totals is not meaningful)
+	for mn = {'a', 'b', 'c', 'd'}
+		mr = info_r.ssred.(mn{1});
+		mu = info_r.ss.(mn{1});
+		[~, ~, blk_r] = lftdata(mr);
+		[~, ~, blk_u] = lftdata(mu);
+		assert(sum([blk_r.Occurrences]) <= sum([blk_u.Occurrences]), ...
+			'reduction increased occurrences for %s (%d > %d)', mn{1}, ...
+			sum([blk_r.Occurrences]), sum([blk_u.Occurrences]));
+	end
 end
 
 function test_reduce_off()

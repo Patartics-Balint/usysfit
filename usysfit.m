@@ -101,7 +101,7 @@ function [usys, info] = usysfit(sys, base, opt)
 	
 	sys = numcond(sys, opt);
 	
-	fit = @(m_grid)(fit_matrix(m_grid, del, uvars, unames, base, opt.Display));
+	fit = @(m_grid)(fit_matrix(m_grid, del, uvars, unames, base, opt.ReduceUnc));
 	[uared, ua] = fit(sys.a);
 	[ubred, ub] = fit(sys.b);
 	[ucred, uc] = fit(sys.c);
@@ -255,29 +255,46 @@ function info = check_result(sys, usys, unames, info, opt)
 	end
 end
 
-function [m_unc_red, m_unc] = fit_matrix(m, del, uvars, unames, base, disp)
+function [m_unc_red, m_unc] = fit_matrix(m, del, uvars, unames, base, reduce)
 	if isempty(m)
 		m_unc_red = [];
 		m_unc = [];
 		return;
 	end
-	warning('off', 'MATLAB:nargchk:deprecated');
 	straighten = @(m)(reshape(permute(m, [1, 2, flip(3 : numel(size(m)))]),...
 		size(m, 1), size(m, 2), []));
-	if nargin < 4
-		disp = false;
-	end
 	% fit
 	m_grid = straighten(m);
 	[coeffs, eval_fit] = lsfitmx(m_grid, del, base);
 	m_unc = eval_fit(coeffs, uvars, base);
-	% reduce
-	unc_lfr = cellfun(@(un)(lfr(un)), unames, 'UniformOutput', false);
-	unc_lfr = [unc_lfr{:}];
-	base_subs_lfr = cellfun(@(b)(minlfr(b(unc_lfr))), base, 'UniformOutput', false);
-	base_subs_lfr = [base_subs_lfr{:}];
+	if ~reduce
+		m_unc_red = [];
+		return;
+	end
+	% reduced representation via the GSS library: build the affine
+	% expression from gss atoms (order reduction runs automatically on
+	% every operation); the final explicit mingss covers the case where
+	% automatic reduction was disabled globally with setred
+	unc_gss = cell(numel(unames), 1);
+	for kk = 1 : numel(unames)
+		unc_gss{kk} = gss(unames{kk}, 0, [-1, 1]);
+	end
+	delvec = vertcat(unc_gss{:});
 	mats = num2cell(coeffs, [1, 2]);
-	m_lfr = gmorton(mats, base_subs_lfr);
-	m_unc_red = lfr2rob(m_lfr);
-	m_unc_red = umat(m_unc_red.d);
+	m_gss = [];
+	for kb = 1 : numel(base)
+		term = mats{kb} * base{kb}(delvec);
+		if isempty(m_gss)
+			m_gss = term;
+		else
+			m_gss = m_gss + term;
+		end
+	end
+	if isa(m_gss, 'gss')
+		m_gss = mingss(m_gss);
+		u = gss2uss(m_gss, 0);
+		m_unc_red = umat(u.d);
+	else % all basis functions are constant; the result is a plain matrix
+		m_unc_red = umat(m_gss);
+	end
 end
