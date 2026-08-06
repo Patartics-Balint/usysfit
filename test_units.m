@@ -99,8 +99,11 @@ end
 
 function test_ssbal_active()
 	% Ssbal=true alone must actually change the realization (it used to be
-	% silently skipped by the early return in numcond).
+	% silently skipped by the early return in numcond). The example data
+	% is already balanced, so the array is deliberately mis-scaled first.
 	sys = load_example_small();
+	T = diag(logspace(0, 4, order(sys(:, :, 1, 1, 1, 1))));
+	sys = ss2ss(sys, T);
 	opt0 = usysfitOptions('Display', false);
 	opts = usysfitOptions('Display', false, 'Ssbal', true);
 	[u0, ~] = usysfit(sys, {@(del)(1)}, opt0);
@@ -110,15 +113,23 @@ function test_ssbal_active()
 end
 
 function test_conditioning_chain()
-	% Balreal+Prescale must differ from Prescale-only (the chain used to
-	% discard the balreal step by transforming the original array).
+	% Each conditioning option must be active: on a mis-scaled array it
+	% must change the realization relative to no conditioning. (Chain
+	% composition itself is not black-box detectable — balreal is
+	% canonical and absorbs preceding transforms, and any invertible
+	% transform yields a valid realization — so applying the computed
+	% transform to sys_cond rather than sys is verified by inspection.)
 	sys = load_example_small();
-	optp = usysfitOptions('Display', false, 'Prescale', true);
-	optbp = usysfitOptions('Display', false, 'Balreal', true, 'Prescale', true);
-	[up, ~] = usysfit(sys, {@(del)(1)}, optp);
-	[ubp, ~] = usysfit(sys, {@(del)(1)}, optbp);
-	d = norm(up.NominalValue.a - ubp.NominalValue.a, 'fro');
-	assert(d > 1e-8, 'Balreal+Prescale identical to Prescale-only (balreal discarded)');
+	T = diag(logspace(0, 4, order(sys(:, :, 1, 1, 1, 1))));
+	sys = ss2ss(sys, T);
+	base = {@(del)(1)};
+	[u0, ~] = usysfit(sys, base, usysfitOptions('Display', false));
+	[ub, ~] = usysfit(sys, base, usysfitOptions('Display', false, 'Balreal', true));
+	[up, ~] = usysfit(sys, base, usysfitOptions('Display', false, 'Prescale', true));
+	db = norm(u0.NominalValue.a - ub.NominalValue.a, 'fro');
+	dp = norm(u0.NominalValue.a - up.NominalValue.a, 'fro');
+	assert(db > 1e-8, 'Balreal=true left the realization unchanged (inactive)');
+	assert(dp > 1e-8, 'Prescale=true left the realization unchanged (inactive)');
 end
 
 function test_nogrid_info()

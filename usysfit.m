@@ -108,7 +108,7 @@ function [usys, info] = usysfit(sys, base, opt)
 end
 
 function sys_cond = numcond(sys, opt)
-	if ~opt.Balreal && ~opt.Prescale
+	if ~opt.Balreal && ~opt.Prescale && ~opt.Ssbal
 		sys_cond = sys;
 		return;
 	end
@@ -133,7 +133,7 @@ function sys_cond = numcond(sys, opt)
 		ind = num2cell(ones(1, ndim));
 		done = false;
 		while ~done
-			sys_cond(:, :, ind{:}) = ss2ss(sys(:, :, ind{:}), Tbal);
+			sys_cond(:, :, ind{:}) = ss2ss(sys_cond(:, :, ind{:}), Tbal);
 			done = true;
 			for kk = 1 : ndim
 				ind{kk} = ind{kk} + 1;
@@ -154,7 +154,7 @@ function sys_cond = numcond(sys, opt)
 		ind = num2cell(ones(1, ndim));
 		done = false;
 		while ~done
-			[a, b, c, d] = ssdata(sys(:, :, ind{:}));
+			[a, b, c, d] = ssdata(sys_cond(:, :, ind{:}));
 			sys_cond(:, :, ind{:}) = ss(Tleft * a * Tright, Tleft * b, c * Tright, d);
 			done = true;
 			for kk = 1 : ndim
