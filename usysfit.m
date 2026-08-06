@@ -4,16 +4,19 @@ function [usys, info] = usysfit(sys, base, opt)
 	%  usys = USYSFIT(sys, base)
 	%  usys = USYSFIT(sys, base, opt)
 	%Inputs:
-	%  sys: State-space array.
+	%  sys: State-space array. The parameter grid is assumed to be uniform
+	%  and normalized to [-1, 1] in every grid dimension; the values stored
+	%  in sys.SamplingGrid are not used, only the field names.
 	%  base: Cell array of function pointers of the form @(del)(...). The
 	%  argument 'del' is assumed to be a vector of parameter values. The
+	%  functions must be rational in del (built from +, -, *, /, ^). The
 	%  state-space matrices of usys are of the form A = A_1 * base{1} + A_2 *
 	%  base{2} + ...
 	%  opt: Option set created by usysfitOptions.
 	%Outputs:
-	%  usys: uss with parametric uncertainty. The name of the uncertain
-	%  parameters are taken from the parameter names in sys.SamplingGrid if
-	%  defined.
+	%  usys: uss with parametric uncertainty. The names of the uncertain
+	%  parameters are taken from opt.Unames if given, otherwise from the
+	%  field names of sys.SamplingGrid, otherwise del_k is used.
 	%Example:
 	% Load the example system.
 	% 	load('usysfit_example.mat');
@@ -47,11 +50,25 @@ function [usys, info] = usysfit(sys, base, opt)
 	if nargin < 3
 		opt = usysfitOptions;
 	end
+	sgnames = fieldnames(sys.SamplingGrid);
+	rawdims = size(sys);
+	rawdims = rawdims(3 : end);
+	if any(rawdims == 1)
+		warning('usysfit:singletonGridDims', ...
+			['Grid dimensions with a single point are dropped; the ', ...
+			'corresponding parameters do not appear in the result.']);
+	end
+	if numel(sgnames) == numel(rawdims)
+		sgnames = sgnames(rawdims ~= 1);
+	else
+		sgnames = {};
+	end
 	sys = squeeze(sys);
 	dims = size(sys);
 	dims = dims(3 : end);
 	if isempty(dims)
 		usys = uss(sys);
+		info = struct('note', 'no parameter grid; plain uss returned');
 		return;
 	end
 	unames = {};
@@ -61,6 +78,8 @@ function [usys, info] = usysfit(sys, base, opt)
 	for kk = 1 : numel(dims)
 		if numel(opt.Unames) >= kk
 			uname = opt.Unames{kk};
+		elseif numel(sgnames) == numel(dims)
+			uname = sgnames{kk};
 		else
 			uname = sprintf('del_%d', kk);
 		end
@@ -170,17 +189,32 @@ function sys_cond = numcond(sys, opt)
 end
 
 function info = check_result(sys, usys, unames, info, opt)
-	if ~isempty(unames)
-		for kk = 1 : numel(unames)
-			uname = unames{kk};
-			if kk == 1
-				sys_fit = usubs(usys, uname, linspace(-1, 1, size(sys, 2 + kk)));
-			else
-				sys_fit = squeeze(usubs(sys_fit, uname, linspace(-1, 1, size(sys, 2 + kk)), '-batch'));
-			end
+	% Reconstruct the fitted model over the full parameter grid with a
+	% single usubs call. Parameters that do not appear in the fitted model
+	% (e.g. when no basis function uses them) are simply not substituted;
+	% the full-dimensional value grids keep the array dimensions aligned
+	% with those of sys.
+	present = {};
+	if isa(usys, 'uss')
+		present = fieldnames(usys.Uncertainty);
+	end
+	gridsize = size(sys);
+	gridsize = gridsize(3 : end);
+	dels = arrayfun(@(n)(linspace(-1, 1, n)), gridsize, 'UniformOutput', false);
+	grids = cell(1, numel(gridsize));
+	if ~isempty(gridsize)
+		[grids{:}] = ndgrid(dels{:});
+	end
+	subsargs = {};
+	for kk = 1 : numel(unames)
+		if ismember(unames{kk}, present)
+			subsargs = [subsargs, {unames{kk}, grids{kk}}]; %#ok<AGROW>
 		end
-	else
+	end
+	if isempty(subsargs)
 		sys_fit = usys;
+	else
+		sys_fit = usubs(usys, subsargs{:});
 	end
 	mnames = {'a', 'b', 'c', 'd'};
 	sqsum = inf(4, 1);
@@ -204,8 +238,10 @@ function info = check_result(sys, usys, unames, info, opt)
 	sqsum(end + 1) = norm(dc_err(:));
 	sqsum_rel(end + 1) = sqsum(end) / norm(dc(:));
 	mnames = [mnames, 'dc'];
-	fprintf('squared sum errors\n');
-	fprintf('matix\tabs.\t\trel.\n');
+	if opt.Display
+		fprintf('squared sum errors\n');
+		fprintf('matrix\tabs.\t\trel.\n');
+	end
 	for kk = 1 : numel(mnames)
 		info.(mnames{kk}).sqsum = sqsum(kk);
 		info.(mnames{kk}).sqsum_rel = sqsum_rel(kk);

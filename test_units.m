@@ -177,14 +177,19 @@ function test_samplinggrid_names()
 		sg2.(newnames{kk}) = sg.(old{kk});
 	end
 	sys.SamplingGrid = sg2;
-	base = {@(del)(1), @(del)(del(1))};
-	[usys, ~] = usysfit(sys, base, usysfitOptions('Display', false));
+	[usys, ~] = usysfit(sys, base5(), usysfitOptions('Display', false));
 	un = fieldnames(usys.Uncertainty);
 	assert(isequal(sort(un(:)), sort(newnames(:))), ...
 		'expected names from SamplingGrid {%s}, got {%s}', ...
 		strjoin(newnames, ','), strjoin(un', ','));
+	% a basis that ignores some parameters must still work (the fitted
+	% model then simply lacks those blocks)
+	[usys1, ~] = usysfit(sys, {@(del)(1), @(del)(del(1))}, ...
+		usysfitOptions('Display', false));
+	un1 = fieldnames(usys1.Uncertainty);
+	assert(isequal(un1, {'ka'}), 'expected only ka, got {%s}', strjoin(un1', ','));
 	% explicit Unames still wins
-	[usys2, ~] = usysfit(sys, base, usysfitOptions('Display', false, ...
+	[usys2, ~] = usysfit(sys, base5(), usysfitOptions('Display', false, ...
 		'Unames', {'p1', 'p2', 'p3', 'p4'}));
 	un2 = fieldnames(usys2.Uncertainty);
 	assert(all(ismember(un2, {'p1', 'p2', 'p3', 'p4'})), ...
