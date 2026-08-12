@@ -4,16 +4,19 @@ function [usys, info] = usysfit(sys, base, opt)
 	%  usys = USYSFIT(sys, base)
 	%  usys = USYSFIT(sys, base, opt)
 	%Inputs:
-	%  sys: State-space array.
+	%  sys: State-space array. The parameter grid is assumed to be uniform
+	%  and normalized to [-1, 1] in every grid dimension; the values stored
+	%  in sys.SamplingGrid are not used, only the field names.
 	%  base: Cell array of function pointers of the form @(del)(...). The
 	%  argument 'del' is assumed to be a vector of parameter values. The
+	%  functions must be rational in del (built from +, -, *, /, ^). The
 	%  state-space matrices of usys are of the form A = A_1 * base{1} + A_2 *
 	%  base{2} + ...
 	%  opt: Option set created by usysfitOptions.
 	%Outputs:
-	%  usys: uss with parametric uncertainty. The name of the uncertain
-	%  parameters are taken from the parameter names in sys.SamplingGrid if
-	%  defined.
+	%  usys: uss with parametric uncertainty. The names of the uncertain
+	%  parameters are taken from opt.Unames if given, otherwise from the
+	%  field names of sys.SamplingGrid, otherwise del_k is used.
 	%Example:
 	% Load the example system.
 	% 	load('usysfit_example.mat');
@@ -47,11 +50,25 @@ function [usys, info] = usysfit(sys, base, opt)
 	if nargin < 3
 		opt = usysfitOptions;
 	end
+	sgnames = fieldnames(sys.SamplingGrid);
+	rawdims = size(sys);
+	rawdims = rawdims(3 : end);
+	if any(rawdims == 1)
+		warning('usysfit:singletonGridDims', ...
+			['Grid dimensions with a single point are dropped; the ', ...
+			'corresponding parameters do not appear in the result.']);
+	end
+	if numel(sgnames) == numel(rawdims)
+		sgnames = sgnames(rawdims ~= 1);
+	else
+		sgnames = {};
+	end
 	sys = squeeze(sys);
 	dims = size(sys);
 	dims = dims(3 : end);
 	if isempty(dims)
 		usys = uss(sys);
+		info = struct('note', 'no parameter grid; plain uss returned');
 		return;
 	end
 	unames = {};
@@ -61,6 +78,8 @@ function [usys, info] = usysfit(sys, base, opt)
 	for kk = 1 : numel(dims)
 		if numel(opt.Unames) >= kk
 			uname = opt.Unames{kk};
+		elseif numel(sgnames) == numel(dims)
+			uname = sgnames{kk};
 		else
 			uname = sprintf('del_%d', kk);
 		end
@@ -82,7 +101,7 @@ function [usys, info] = usysfit(sys, base, opt)
 	
 	sys = numcond(sys, opt);
 	
-	fit = @(m_grid)(fit_matrix(m_grid, del, uvars, unames, base, opt.Display));
+	fit = @(m_grid)(fit_matrix(m_grid, del, uvars, unames, base, opt.ReduceUnc));
 	[uared, ua] = fit(sys.a);
 	[ubred, ub] = fit(sys.b);
 	[ucred, uc] = fit(sys.c);
@@ -108,7 +127,7 @@ function [usys, info] = usysfit(sys, base, opt)
 end
 
 function sys_cond = numcond(sys, opt)
-	if ~opt.Balreal && ~opt.Prescale
+	if ~opt.Balreal && ~opt.Prescale && ~opt.Ssbal
 		sys_cond = sys;
 		return;
 	end
@@ -133,7 +152,7 @@ function sys_cond = numcond(sys, opt)
 		ind = num2cell(ones(1, ndim));
 		done = false;
 		while ~done
-			sys_cond(:, :, ind{:}) = ss2ss(sys(:, :, ind{:}), Tbal);
+			sys_cond(:, :, ind{:}) = ss2ss(sys_cond(:, :, ind{:}), Tbal);
 			done = true;
 			for kk = 1 : ndim
 				ind{kk} = ind{kk} + 1;
@@ -154,7 +173,7 @@ function sys_cond = numcond(sys, opt)
 		ind = num2cell(ones(1, ndim));
 		done = false;
 		while ~done
-			[a, b, c, d] = ssdata(sys(:, :, ind{:}));
+			[a, b, c, d] = ssdata(sys_cond(:, :, ind{:}));
 			sys_cond(:, :, ind{:}) = ss(Tleft * a * Tright, Tleft * b, c * Tright, d);
 			done = true;
 			for kk = 1 : ndim
@@ -170,17 +189,32 @@ function sys_cond = numcond(sys, opt)
 end
 
 function info = check_result(sys, usys, unames, info, opt)
-	if ~isempty(unames)
-		for kk = 1 : numel(unames)
-			uname = unames{kk};
-			if kk == 1
-				sys_fit = usubs(usys, uname, linspace(-1, 1, size(sys, 2 + kk)));
-			else
-				sys_fit = squeeze(usubs(sys_fit, uname, linspace(-1, 1, size(sys, 2 + kk)), '-batch'));
-			end
+	% Reconstruct the fitted model over the full parameter grid with a
+	% single usubs call. Parameters that do not appear in the fitted model
+	% (e.g. when no basis function uses them) are simply not substituted;
+	% the full-dimensional value grids keep the array dimensions aligned
+	% with those of sys.
+	present = {};
+	if isa(usys, 'uss')
+		present = fieldnames(usys.Uncertainty);
+	end
+	gridsize = size(sys);
+	gridsize = gridsize(3 : end);
+	dels = arrayfun(@(n)(linspace(-1, 1, n)), gridsize, 'UniformOutput', false);
+	grids = cell(1, numel(gridsize));
+	if ~isempty(gridsize)
+		[grids{:}] = ndgrid(dels{:});
+	end
+	subsargs = {};
+	for kk = 1 : numel(unames)
+		if ismember(unames{kk}, present)
+			subsargs = [subsargs, {unames{kk}, grids{kk}}]; %#ok<AGROW>
 		end
-	else
+	end
+	if isempty(subsargs)
 		sys_fit = usys;
+	else
+		sys_fit = usubs(usys, subsargs{:});
 	end
 	mnames = {'a', 'b', 'c', 'd'};
 	sqsum = inf(4, 1);
@@ -204,8 +238,10 @@ function info = check_result(sys, usys, unames, info, opt)
 	sqsum(end + 1) = norm(dc_err(:));
 	sqsum_rel(end + 1) = sqsum(end) / norm(dc(:));
 	mnames = [mnames, 'dc'];
-	fprintf('squared sum errors\n');
-	fprintf('matix\tabs.\t\trel.\n');
+	if opt.Display
+		fprintf('squared sum errors\n');
+		fprintf('matrix\tabs.\t\trel.\n');
+	end
 	for kk = 1 : numel(mnames)
 		info.(mnames{kk}).sqsum = sqsum(kk);
 		info.(mnames{kk}).sqsum_rel = sqsum_rel(kk);
@@ -219,29 +255,46 @@ function info = check_result(sys, usys, unames, info, opt)
 	end
 end
 
-function [m_unc_red, m_unc] = fit_matrix(m, del, uvars, unames, base, disp)
+function [m_unc_red, m_unc] = fit_matrix(m, del, uvars, unames, base, reduce)
 	if isempty(m)
 		m_unc_red = [];
 		m_unc = [];
 		return;
 	end
-	warning('off', 'MATLAB:nargchk:deprecated');
 	straighten = @(m)(reshape(permute(m, [1, 2, flip(3 : numel(size(m)))]),...
 		size(m, 1), size(m, 2), []));
-	if nargin < 4
-		disp = false;
-	end
 	% fit
 	m_grid = straighten(m);
 	[coeffs, eval_fit] = lsfitmx(m_grid, del, base);
 	m_unc = eval_fit(coeffs, uvars, base);
-	% reduce
-	unc_lfr = cellfun(@(un)(lfr(un)), unames, 'UniformOutput', false);
-	unc_lfr = [unc_lfr{:}];
-	base_subs_lfr = cellfun(@(b)(minlfr(b(unc_lfr))), base, 'UniformOutput', false);
-	base_subs_lfr = [base_subs_lfr{:}];
+	if ~reduce
+		m_unc_red = [];
+		return;
+	end
+	% reduced representation via the GSS library: build the affine
+	% expression from gss atoms (order reduction runs automatically on
+	% every operation); the final explicit mingss covers the case where
+	% automatic reduction was disabled globally with setred
+	unc_gss = cell(numel(unames), 1);
+	for kk = 1 : numel(unames)
+		unc_gss{kk} = gss(unames{kk}, 0, [-1, 1]);
+	end
+	delvec = vertcat(unc_gss{:});
 	mats = num2cell(coeffs, [1, 2]);
-	m_lfr = gmorton(mats, base_subs_lfr);
-	m_unc_red = lfr2rob(m_lfr);
-	m_unc_red = umat(m_unc_red.d);
+	m_gss = [];
+	for kb = 1 : numel(base)
+		term = mats{kb} * base{kb}(delvec);
+		if isempty(m_gss)
+			m_gss = term;
+		else
+			m_gss = m_gss + term;
+		end
+	end
+	if isa(m_gss, 'gss')
+		m_gss = mingss(m_gss);
+		u = gss2uss(m_gss, 0);
+		m_unc_red = umat(u.d);
+	else % all basis functions are constant; the result is a plain matrix
+		m_unc_red = umat(m_gss);
+	end
 end
