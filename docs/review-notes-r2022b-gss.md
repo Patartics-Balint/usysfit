@@ -1,9 +1,8 @@
-# r2022b-gss branch — review notes for the author
+# r2022b-gss branch — review notes
 
-Szia Bálint — this branch fixes the bugs found while auditing usysfit and replaces the
-LFR Toolbox backend (unmaintained since 2014) with ONERA's GSS library, per Bálint
-Vanek's request. Small commits; the two to scrutinise are the GSS migration and the
-check_result rewrite.
+This branch fixes the bugs found while auditing usysfit and replaces the LFR Toolbox
+backend (unmaintained since 2014) with ONERA's GSS library. Small commits; the two
+that deserve the closest look are the GSS migration and the check_result rewrite.
 
 1. **GSS migration** (`fit_matrix`): the pipeline
    `lfr → minlfr → gmorton → lfr2rob` becomes
